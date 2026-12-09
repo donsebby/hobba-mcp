@@ -145,6 +145,7 @@ data it reads is up to that client.
 
 ## More
 
+- Guide with pictures: <https://gethobba.app/en/anleitungen/connector.html>
 - Home Assistant bridge built on the same shortcut:
   <https://github.com/donsebby/hobba-ha-bridge>
 - Questions and bug reports: open an issue here, or write to
