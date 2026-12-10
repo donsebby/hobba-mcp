@@ -37,7 +37,7 @@ import uuid
 import socket
 import time
 
-VERSION = "2.1"
+VERSION = "2.2"
 SHORTCUT = "Hobba-Connector"
 TIMEOUT = 90  # seconds; generous, because the first call launches the app in the background
 
@@ -188,9 +188,21 @@ TOOLS = [
             "means shared for reading only, and Hobba refuses every write "
             "there. \"tags\" lists the existing tags. If \"overview_section\" "
             "appears at the top level, this connector is limited to that one "
-            "section (and does not see the Inbox)."
+            "section (and does not see the Inbox). Long notes are cut to their "
+            "start here (\"note_cut\": true); hobba_get_task gives one task in "
+            "full, or pass full_notes=true for everything."
         ),
-        "inputSchema": schema({}, []),
+        "inputSchema": schema({
+            "full_notes": {"type": "boolean", "description": "default false: long notes are cut"},
+        }, []),
+    },
+    {
+        "name": "hobba_get_task",
+        "description": (
+            "One open task in full: its whole note, subtasks, day, reminder, "
+            "deadline, tags. Use it when hobba_overview shows \"note_cut\": true."
+        ),
+        "inputSchema": schema({"id": ID}, ["id"]),
     },
     {
         "name": "hobba_search",
@@ -633,6 +645,74 @@ def call_tool(name: str, arguments: dict) -> str:
     return ask_hobba(command)
 
 
+NOTE_PREVIEW = 160  # characters of a note the overview keeps
+
+
+def cut_notes(value):
+    """Cuts long notes in an answer from the app (German keys), in place."""
+    if isinstance(value, dict):
+        note = value.get("notiz")
+        if isinstance(note, str) and len(note) > NOTE_PREVIEW:
+            value["notiz"] = note[:NOTE_PREVIEW].rstrip() + "…"
+            value["note_cut"] = True
+        for item in value.values():
+            cut_notes(item)
+    elif isinstance(value, list):
+        for item in value:
+            cut_notes(item)
+
+
+def find_task(value, task_id):
+    """The task with this id anywhere in a snapshot, or None."""
+    if isinstance(value, dict):
+        if value.get("id") == task_id and "titel" in value:
+            return value
+        for item in value.values():
+            found = find_task(item, task_id)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = find_task(item, task_id)
+            if found is not None:
+                return found
+    return None
+
+
+def run_tool(name: str, arguments: dict) -> str:
+    """call_tool, plus what the script adds on its own: shorter notes in
+    the overview (they cost the client's context on every question) and
+    hobba_get_task, which picks one task out of the full overview. Both
+    work with every version of the app and keep its area limit."""
+    arguments = dict(arguments or {})
+    if name == "hobba_get_task":
+        task_id = str(arguments.get("id", ""))
+        answer = call_tool("hobba_overview", {})
+        try:
+            parsed = json.loads(answer)
+        except json.JSONDecodeError:
+            return answer
+        if not isinstance(parsed, dict) or "fehler" in parsed:
+            return answer
+        task = find_task(parsed, task_id)
+        if task is None:
+            return json.dumps({"fehler": "Keine offene Aufgabe mit dieser ID. "
+                                         "Erledigte stehen in hobba_log."}, ensure_ascii=False)
+        return json.dumps({"ok": True, "aufgabe": task}, ensure_ascii=False)
+    if name == "hobba_overview":
+        full = bool(arguments.pop("full_notes", False))
+        answer = call_tool(name, arguments)
+        if full:
+            return answer
+        try:
+            parsed = json.loads(answer)
+        except json.JSONDecodeError:
+            return answer
+        cut_notes(parsed)
+        return json.dumps(parsed, ensure_ascii=False)
+    return call_tool(name, arguments)
+
+
 def translate_answer(answer: str):
     """The answer with English keys, and whether the app reported an error.
     Anything that is not a JSON object goes through unchanged."""
@@ -683,7 +763,7 @@ def main():
             reply(request_id, {"tools": TOOLS})
         elif method == "tools/call":
             try:
-                answer = call_tool(params.get("name", ""), params.get("arguments") or {})
+                answer = run_tool(params.get("name", ""), params.get("arguments") or {})
                 text, is_error = translate_answer(answer)
                 reply(request_id, {
                     "content": [{"type": "text", "text": text}],

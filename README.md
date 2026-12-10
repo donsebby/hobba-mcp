@@ -93,7 +93,8 @@ protocol, which is German: `befehl` means command. The MCP tools hide it.)
 
 | Tool | What it does | Needs Hobba |
 | --- | --- | --- |
-| `hobba_overview` | Today, Inbox, Upcoming, Someday, plus every project with its sections and tasks | 1.1 |
+| `hobba_overview` | Today, Inbox, Upcoming, Someday, plus every project with its sections and tasks; long notes are cut to their start | 1.1 |
+| `hobba_get_task` | One task in full, with its whole note and subtasks | 1.1 |
 | `hobba_search` | Search titles, notes and subtasks, optionally including completed items | 1.15 |
 | `hobba_log` | What was completed in the last few days, plus completed projects | 1.15 |
 | `hobba_trash` | What is in the Trash | 1.15 |
