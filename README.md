@@ -5,14 +5,14 @@ iPad, Mac and Apple Watch. It lets Claude Code, Claude Desktop or any other
 MCP client read and edit your Hobba tasks on a Mac: create, check off, move,
 set up whole projects.
 
-One Python file, standard library only, no network requests. Everything goes
-through the app on your Mac and syncs to your other devices over your own
-iCloud.
+One Python file, standard library only. Nothing leaves your Mac: everything
+goes through the app on your Mac and syncs to your other devices over your
+own iCloud.
 
 **Good to know before you start**
 
-- **macOS only.** The server talks to Hobba through the Shortcuts command
-  line tool, which exists only on the Mac.
+- **macOS only.** The server talks to Hobba on the same Mac: directly
+  (Hobba 1.17 or later), or through the Shortcuts command line tool.
 - **You need the Hobba app** from the
   [App Store](https://apps.apple.com/app/id6800440853), version 1.1 or
   later. Hobba is a commercial app with a free tier; Pro is a one-time
@@ -23,14 +23,16 @@ iCloud.
 
 ## How it works
 
-Three small parts:
+`hobba-mcp.py` speaks MCP over stdio and hands every tool call to Hobba as
+a JSON command. Hobba answers with JSON. There are two ways in:
 
-1. An App Intent inside Hobba takes a JSON command and answers with JSON.
-2. A shortcut named `Hobba-Connector` with exactly one action passes the
-   command through. It is the bridge, because `shortcuts run` is the only
-   way from the command line to an App Intent.
-3. `hobba-mcp.py` speaks MCP over stdio and hands every tool call to that
-   shortcut.
+1. **Direct access** (Hobba 1.17 or later). Hobba listens on `127.0.0.1`,
+   never beyond this Mac, and only while you have it turned on. One line of
+   JSON in, one line out, in milliseconds. No shortcut needed.
+2. **The shortcut** `Hobba-Connector`, with exactly one action that passes
+   the command to an App Intent inside Hobba. `shortcuts run` is the only
+   way from the command line to an App Intent. The script uses it when
+   direct access is off or the app is older.
 
 Nothing writes to the database directly. Every command goes through the same
 rules as typing in the app: dates in titles are parsed, repeating tasks
@@ -40,9 +42,12 @@ here too.
 ## Setup
 
 1. **Launch Hobba once.** That registers the app's actions with Shortcuts.
-2. **Create the shortcut.** Shortcuts app → new shortcut, named exactly
-   `Hobba-Connector`, with a single action: "Hobba Connector" (under the
-   Hobba actions). Bind its "Command (JSON)" parameter to "Shortcut Input".
+2. **Turn on direct access, or create the shortcut.**
+   - Hobba 1.17 or later: Settings › Siri & Shortcuts › Connector for Claude
+     › **Direct access**. That's all.
+   - Older Hobba: Shortcuts app → new shortcut, named exactly
+     `Hobba-Connector`, with a single action: "Hobba Connector" (under the
+     Hobba actions). Bind its "Command (JSON)" parameter to "Shortcut Input".
 3. **Get the script and register it.**
 
    ```bash
@@ -67,6 +72,14 @@ here too.
 `python3` ships with the Xcode Command Line Tools (`xcode-select --install`).
 
 ### Quick test, without any client
+
+With direct access:
+
+```bash
+echo '{"befehl":"snapshot"}' | nc 127.0.0.1 47811
+```
+
+With the shortcut:
 
 ```bash
 echo '{"befehl":"snapshot"}' > /tmp/hobba-in.json
@@ -131,16 +144,17 @@ applies to that Mac only.
   can be brought back. Emptying the Trash stays a manual step in the app.
 - **Sharing and assigning, places, attachments and settings** stay in the
   app.
-- **The first call after a restart** can take a few seconds, because macOS
-  launches Hobba in the background for it.
+- **The first call after a restart** can take a few seconds, because the
+  script starts Hobba in the background for it.
 - **Reminders set through the connector** are scheduled the next time the
   app opens.
 
 ## Privacy
 
-The script makes no network requests and has no dependencies. It writes each
-command to a temporary file in `/tmp/hobba-connector` (readable only by your
-user) and removes it afterwards. What your MCP client does with the task
+The script has no dependencies, and nothing it sends leaves your Mac. With
+direct access it connects only to Hobba on `127.0.0.1`. With the shortcut it
+writes each command to a temporary file in `/tmp/hobba-connector` (readable
+only by your user) and removes it afterwards. What your MCP client does with the task
 data it reads is up to that client.
 
 ## More
@@ -148,6 +162,8 @@ data it reads is up to that client.
 - Guide with pictures: <https://gethobba.app/en/anleitungen/connector.html>
 - Home Assistant bridge built on the same shortcut:
   <https://github.com/donsebby/hobba-ha-bridge>
+- Raycast extension built on the same direct access:
+  <https://github.com/donsebby/hobba-raycast>
 - Questions and bug reports: open an issue here, or write to
   support@gethobba.app
 

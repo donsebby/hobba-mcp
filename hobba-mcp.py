@@ -2,16 +2,22 @@
 """hobba-mcp: an MCP server (stdio) for the to-do app Hobba.
 
 The server knows nothing about tasks. It hands every tool call as a JSON
-command to the shortcut "Hobba-Connector" (`shortcuts run`), and that
-shortcut has exactly one action: the app's connector intent. All rules
-(Trash, tags, repeats, the free tier's limits) stay inside Hobba; this
-file is only the wire.
+command to Hobba on this Mac. All rules (Trash, tags, repeats, the free
+tier's limits) stay inside Hobba; this file is only the wire.
+
+Two ways in:
+  - Direct access (Hobba 1.17 or later): one line of JSON to Hobba on
+    127.0.0.1, one line back. Fast, no shortcut. Turn it on in Hobba:
+    Settings › Siri & Shortcuts › Connector for Claude › Direct access.
+  - The shortcut "Hobba-Connector" (`shortcuts run`), with exactly one
+    action: the app's connector intent. Used when direct access is off or
+    the app is older.
 
 Setup, once:
-  1. Install Hobba (1.1 or later) and launch it once.
-  2. Create a shortcut named "Hobba-Connector" with one action,
-     "Hobba Connector", its "Command (JSON)" parameter bound to
-     "Shortcut Input".
+  1. Install Hobba and launch it once.
+  2. Either turn on Direct access (1.17 or later), or create a shortcut
+     named "Hobba-Connector" with one action, "Hobba Connector", its
+     "Command (JSON)" parameter bound to "Shortcut Input".
   3. claude mcp add -s user hobba -- python3 <path to this file>
 
 Standard library only. Runs with the python3 that ships with macOS.
@@ -28,8 +34,10 @@ import subprocess
 import sys
 import os
 import uuid
+import socket
+import time
 
-VERSION = "2.0"
+VERSION = "2.1"
 SHORTCUT = "Hobba-Connector"
 TIMEOUT = 90  # seconds; generous, because the first call launches the app in the background
 
@@ -40,7 +48,9 @@ TIMEOUT = 90  # seconds; generous, because the first call launches the app in th
 TMP = "/tmp/hobba-connector"
 
 SETUP_HELP = (
-    "The shortcut \"Hobba-Connector\" is missing or does not answer. One-time "
+    "Hobba does not answer. Easiest: in Hobba 1.17 or later turn on "
+    "Settings › Siri & Shortcuts › Connector for Claude › Direct access. Otherwise: "
+    "the shortcut \"Hobba-Connector\" is missing or does not answer. One-time "
     "setup: Shortcuts app → new shortcut named \"Hobba-Connector\" with exactly "
     "one action, \"Hobba Connector\" (from Hobba), its \"Command (JSON)\" "
     "parameter bound to \"Shortcut Input\". Hobba 1.1 or later must be "
@@ -50,6 +60,56 @@ SETUP_HELP = (
 
 class ConnectorError(Exception):
     pass
+
+
+# Direct access: Hobba listens on 127.0.0.1 only, never beyond this Mac.
+# Hobba Demo listens one port up (47812); set HOBBA_PORT=47812 to try it.
+PORT = int(os.environ.get("HOBBA_PORT", "47811"))
+APP = "HobbaDemo" if PORT == 47812 else "Hobba"
+
+
+def ask_direct(command: dict):
+    """Asks Hobba over direct access. None if nobody is listening: Hobba is
+    not running, older than 1.17, or Direct access is off."""
+    payload = (json.dumps(command, ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=2) as conn:
+            conn.settimeout(TIMEOUT)
+            conn.sendall(payload)
+            chunks = []
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+    except OSError:
+        return None
+    answer = b"".join(chunks).decode("utf-8").strip()
+    return answer or None
+
+
+def ask_hobba(command: dict) -> str:
+    """Direct access first. If Hobba is not running, start it in the
+    background once and wait briefly. Otherwise the shortcut, as before."""
+    answer = ask_direct(command)
+    if answer is not None:
+        return answer
+    running = subprocess.run(["pgrep", "-f", f"{APP}.app/Contents/MacOS/{APP}$"],
+                             capture_output=True).returncode == 0
+    if not running:
+        subprocess.run(["open", "-g", "-a", APP], capture_output=True)
+        for _ in range(20):
+            time.sleep(0.4)
+            answer = ask_direct(command)
+            if answer is not None:
+                return answer
+    # The shortcut always reaches the real Hobba. Whoever picked another
+    # port on purpose (the demo) must never end up there.
+    if PORT != 47811:
+        raise ConnectorError(
+            f"Nothing answers on port {PORT}. Is the app running, with "
+            "Direct access turned on (Settings › Siri & Shortcuts › Connector for Claude)?")
+    return run_shortcut(command)
 
 
 def run_shortcut(command: dict) -> str:
@@ -570,7 +630,7 @@ def call_tool(name: str, arguments: dict) -> str:
             command_name = second_name
     # The command last: an argument called "befehl" must not redirect the tool.
     command["befehl"] = command_name
-    return run_shortcut(command)
+    return ask_hobba(command)
 
 
 def translate_answer(answer: str):
